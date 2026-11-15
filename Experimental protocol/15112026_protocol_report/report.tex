@@ -1,0 +1,183 @@
+\documentclass[10pt,a4paper]{article}
+
+% Simple, easy-to-edit setup
+\usepackage[margin=1.3cm]{geometry}
+\usepackage{enumitem}
+\usepackage{array}
+\usepackage{booktabs}
+\usepackage{titlesec}
+\usepackage{parskip}
+\usepackage[hidelinks]{hyperref}
+
+% Compact spacing
+\setlength{\parindent}{0pt}
+\setlist[itemize]{leftmargin=1.3em,itemsep=0pt,topsep=1pt,parsep=0pt,partopsep=0pt}
+\setlist[enumerate]{leftmargin=1.45em,itemsep=0pt,topsep=1pt,parsep=0pt,partopsep=0pt}
+\titleformat{\section}{\large\bfseries}{ }{0pt}{}
+\titleformat{\subsection}{\normalsize\bfseries}{ }{0pt}{}
+\titlespacing*{\section}{0pt}{5pt}{2pt}
+\titlespacing*{\subsection}{0pt}{3pt}{1pt}
+
+\begin{document}
+\small
+
+\begin{center}
+    {\Large\bfseries Experimental Protocol}\\[4pt]
+    {\normalsize\bfseries Breathing Rate Estimation Using Digital Spirometry Validated Against Reference Video Measurements}\\[3pt]
+    \textbf{Research Question:} How does exercise intensity affect respiratory recovery?\\[3pt]
+    BSP project 2026/27/1\\[2pt]
+    15 November 2026\\[4pt]
+    \textbf{Team:} Almouhannad Hafez, Gergely Fontos, Izel Maria Avila Rodriguez
+\end{center}
+
+\hrule
+\vspace{3pt}
+
+\section*{Objective}
+
+The experiment is designed to study \textbf{post-exercise respiratory recovery} and evaluate how the recovery response changes with exercise intensity.
+
+The primary comparison is \textbf{within the same participant}, since this minimizes variability caused by differences between individuals. A secondary, more exploratory comparison can be made across participants.
+
+\textbf{Note:} All timing and exercise parameters below are provisional and may be adjusted after pilot testing with the measurement device.
+
+\section*{Experimental Design}
+
+Each participant completes the protocol under \textbf{two exercise-intensity conditions}.
+
+For every condition, the participant performs \textbf{3 repeated trials} to assess repeatability.
+
+\subsection*{Example intensity conditions}
+\begin{itemize}
+    \item \textbf{Lower intensity:} 2 minutes of exercise
+    \item \textbf{Higher intensity:} 4 minutes of the same exercise
+\end{itemize}
+
+The exact exercise and durations may be modified after pilot testing.
+
+\section*{Exercise Selection}
+
+A single exercise should be used throughout the experiment.
+
+The main selection criterion is:
+
+\begin{quote}
+\textbf{The movement must be easy to reproduce consistently across trials.}
+\end{quote}
+
+A possible exercise is \textbf{push-ups}, although another movement may be selected if it allows better standardization.
+
+To improve consistency, the exercise should be performed at a \textbf{fixed rhythm}, for example using musical beat (TBD). This helps ensure that repetitions are performed at a similar pace across trials (i.e. same effort is being put).
+
+\section*{Trial Procedure}
+
+Each trial consists of three main phases:
+
+\subsection*{1. Resting Baseline}
+\begin{itemize}
+    \item Participant remains at rest.
+    \item Record a baseline measurement for approximately \textbf{30 seconds}.
+    \item This measurement represents the participant's resting respiratory behavior before exercise.
+\end{itemize}
+
+\subsection*{2. Exercise}
+\begin{itemize}
+    \item Perform the selected exercise at the predefined rhythm.
+    \item Example duration for the first condition: \textbf{2 minutes}.
+    \item Exercise pace and movement should remain as consistent as possible across trials.
+\end{itemize}
+
+\subsection*{3. Post-Exercise Recovery}
+\begin{itemize}
+    \item Immediately after exercise, allow approximately \textbf{10 seconds} to position or attach the measurement device.
+    \item Begin recording as soon as the device is ready.
+    \item Record continuously for approximately \textbf{5 minutes}.
+\end{itemize}
+
+This period is used to observe the participant's respiratory recovery after exercise.
+
+\section*{Repeated Measurements}
+
+For each participant:
+\begin{enumerate}
+    \item Perform the complete protocol \textbf{3 times} at the first exercise intensity.
+    \item Repeat the same procedure at a higher exercise intensity.
+    \item Keep the exercise type, rhythm, measurement setup, and recovery procedure unchanged between conditions whenever possible.
+\end{enumerate}
+
+\begin{center}
+\begin{tabular}{lcc}
+\toprule
+\textbf{Condition} & \textbf{Exercise Duration} & \textbf{Repetitions} \\
+\midrule
+Lower intensity & 2 min & 3 trials \\
+Higher intensity & 4 min & 3 trials \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+This results in \textbf{6 trials per participant} (two intensity levels are used).
+
+\newpage
+\section*{Variables to Keep Consistent}
+
+To improve comparability between trials, the following should remain fixed as much as possible:
+\begin{itemize}
+    \item Exercise type
+    \item Exercise rhythm
+    \item Exercise technique
+    \item Delay between exercise termination and recovery measurement
+    \item Recovery recording duration
+    \item Participant posture during baseline and recovery (for stability and better video analysis/labeling)
+\end{itemize}
+
+\textbf{IMPORTANT:} Any deviation from the planned protocol should be documented.
+
+\section*{Main Analysis Directions}
+
+\subsection*{1. Within-Participant Recovery Comparison}
+
+This is the \textbf{primary and more reliable comparison}.
+
+For each participant, compare the recovery curves obtained after different exercise intensities.
+
+The analysis should examine questions such as:
+\begin{itemize}
+    \item How quickly does respiratory activity return toward baseline?
+    \item Does a higher exercise intensity produce a larger initial response?
+    \item Does higher intensity result in a slower or otherwise different recovery pattern?
+    \item Are repeated trials under the same condition reasonably consistent?
+\end{itemize}
+
+Because the same participant is compared with themselves, inter-individual physiological differences are reduced.
+
+\subsection*{2. Between-Participant Comparison}
+
+A secondary \textbf{exploratory (only)} analysis can compare recovery behavior across participants.
+
+This comparison should be interpreted more cautiously because observed differences may reflect many uncontrolled individual factors, such as:
+\begin{itemize}
+    \item Body characteristics
+    \item Fitness level
+    \item Smoking status
+    \item Gender
+    \item Individual respiratory response
+\end{itemize}
+
+Therefore, between-participant differences should be treated mainly as \textbf{descriptive observations}, not as strong causal conclusions.
+
+\section*{Pilot Testing (Important)}
+
+Before final data collection, perform pilot trials to determine:
+\begin{itemize}
+    \item Whether 30 seconds is sufficient for a stable baseline measurement
+    \item Whether the selected exercise is reproducible
+    \item Whether the exercise duration produces a measurable response
+    \item Whether the 10-second setup period is realistic (i.e. doable)
+    \item Whether 5 minutes adequately captures the recovery trend
+    \item Whether the chosen exercise/rhythm/pace is comfortable and repeatable
+\end{itemize}
+
+After the pilot, the final parameters should be fixed and used consistently for all recorded trials.
+
+\end{document}
