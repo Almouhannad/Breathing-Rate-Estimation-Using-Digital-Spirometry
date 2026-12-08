@@ -133,3 +133,19 @@ def detect_breath_peaks(envelope, fs, min_distance_s=1.5,
     candidates = pd.DataFrame({'peak_index': peaks, 'prominence': prominence,
                                'relative_prominence': relative, 'accepted': accepted})
     return peaks[accepted], candidates
+
+
+def suppress_close_peaks(peaks, prominence, min_gap_s, fs):
+    """Keep stronger candidates when two peaks are too close.
+
+    min_gap_s may be a scalar or one value per candidate. For a pair,
+    use the smaller gap to allow changes in respiratory rate.
+    Return positions in the original candidate array, in time order.
+    """
+    peaks = np.asarray(peaks, dtype=int)
+    gap = np.broadcast_to(min_gap_s, peaks.shape)
+    kept = []
+    for i in np.argsort(-np.asarray(prominence), kind='stable'):
+        if all(abs(peaks[i]-peaks[j])/fs >= min(gap[i], gap[j]) for j in kept):
+            kept.append(i)
+    return np.array(sorted(kept), dtype=int)
