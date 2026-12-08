@@ -1,0 +1,90 @@
+"""Small reusable functions for respiratory sound analysis.
+
+Uses NumPy, pandas, SciPy and FFmpeg (ffprobe/ffmpeg).
+Course basis: filtering, local energy, spectral analysis
+"""
+import json
+import subprocess
+import numpy as np
+import pandas as pd
+from scipy import signal
+
+
+def load_audio(path):
+    """Decode native-rate mono audio to float samples; no peak normalization."""
+    path = str(path)
+    meta = json.loads(subprocess.check_output([
+        'ffprobe', '-v', 'error', '-select_streams', 'a:0',
+        '-show_entries', 'stream=sample_rate,channels', '-of', 'json', path
+    ]))['streams'][0]
+    fs, channels = int(meta['sample_rate']), int(meta['channels'])
+    if channels != 1:
+        raise ValueError(f'Expected mono audio, got {channels} channels: {path}')
+    # Decode at the original sampling rate.
+    raw = subprocess.check_output(['ffmpeg', '-v', 'error', '-i', path,
+                                   '-map', '0:a:0', '-f', 'f32le', 'pipe:1'])
+    x = np.frombuffer(raw, dtype='<f4').copy()
+    if not len(x) or not np.isfinite(x).all():
+        raise ValueError(f'Empty or invalid audio: {path}')
+    return x, fs
+
+
+def load_onsets(path):
+    """Read and validate the new video timestamp format."""
+    df = pd.read_csv(path, sep=r'\s+')
+    t = df['time_s'].to_numpy(dtype=float)
+    if (len(t) < 2 or not np.isfinite(t).all() or t[0] < 0
+            or np.any(np.diff(t) <= 0)
+            or not np.array_equal(df['cycle'], np.arange(1, len(t)+1))):
+        raise ValueError(f'Invalid cycle annotations: {path}')
+    return t
+
+
+def count_windows(times, duration, window_s):
+    """Count timestamps in complete, nonoverlapping [start, end) windows."""
+    starts = np.arange(int(np.floor(duration/window_s))) * window_s
+    ends = starts + window_s
+    times = np.sort(np.asarray(times))
+    counts = np.searchsorted(times, ends) - np.searchsorted(times, starts)
+    return pd.DataFrame({'start_s': starts, 'end_s': ends,
+                         'center_s': (starts+ends)/2, 'count': counts,
+                         'rr_bpm': counts*60/window_s})
+
+
+def bandpass(x, fs, band, order=3):
+    """Offline Butterworth bandpass; order is the design order."""
+    sos = signal.butter(order, band, btype='bandpass', fs=fs, output='sos')
+    return signal.sosfiltfilt(sos, x)
+
+
+def local_rms(x, fs, frame_s=0.01, smooth_s=0.35):
+    """Frame energy, centered Hann smoothing, then square root.
+
+    Return frame-center times, RMS amplitude and actual envelope sample rate.
+    Reflection padding avoids zero-padding attenuation at boundaries.
+    """
+    n = max(1, round(fs*frame_s))
+    # Ignore the final incomplete frame.
+    blocks = x[:len(x)//n*n].reshape(-1, n)
+    power = np.mean(blocks**2, axis=1, dtype=np.float64)
+    env_fs = fs/n
+    m = max(3, round(smooth_s*env_fs))
+    m += (m % 2 == 0)
+    w = np.hanning(m)
+    w /= w.sum()
+    # Centered smoothing avoids shifting the envelope in time.
+    smoothed = np.convolve(np.pad(power, m//2, mode='reflect'), w, mode='valid')
+    return (np.arange(len(power))+.5)/env_fs, np.sqrt(np.maximum(smoothed, 0)), env_fs
+
+
+def autocorrelation(x, fs, max_lag_s=10):
+    """Mean-removed, energy-normalized ACF at nonnegative lags."""
+    y = np.asarray(x, dtype=float) - np.mean(x)
+    ac = signal.correlate(y, y, mode='full', method='fft')[len(y)-1:]
+    n = min(len(ac), int(max_lag_s*fs)+1)
+    ac = ac[:n]
+    if ac[0] > 0:
+        ac = ac/ac[0]
+    else:
+        ac[:] = np.nan
+    return np.arange(n)/fs, ac
