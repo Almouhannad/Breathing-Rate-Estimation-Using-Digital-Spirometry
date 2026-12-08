@@ -105,3 +105,31 @@ def estimate_acf_rate(envelope, fs, lag_range=(0.5, 8.0)):
         return np.nan, np.nan, np.nan
     k = peaks[np.argmax(ac[peaks])]
     return 60/lag[k], lag[k], ac[k]
+
+
+def detect_breath_peaks(envelope, fs, min_distance_s=1.5,
+                        prominence_fraction=0.45, local_window_s=None):
+    """Detect dominant acoustic peaks, not necessarily inspiration onsets.
+
+    Compare peak prominence with the 10th-90th percentile amplitude range
+    of the whole envelope or a centered local window. Uses audio only.
+    Return accepted peak indices and a table of all candidates.
+    """
+    e = np.asarray(envelope, dtype=float)
+    peaks, props = signal.find_peaks(e, distance=max(1, round(min_distance_s*fs)),
+                                    prominence=0)
+    if local_window_s is None:
+        scale = np.full(len(peaks), np.percentile(e, 90)-np.percentile(e, 10))
+    else:
+        half = max(1, round(local_window_s*fs/2))
+        scale = []
+        for p in peaks:
+            segment = e[max(0, p-half):min(len(e), p+half+1)]
+            scale.append(np.percentile(segment, 90)-np.percentile(segment, 10))
+        scale = np.asarray(scale)
+    prominence = props['prominences']
+    relative = np.divide(prominence, scale, out=np.zeros_like(prominence), where=scale > 0)
+    accepted = relative >= prominence_fraction
+    candidates = pd.DataFrame({'peak_index': peaks, 'prominence': prominence,
+                               'relative_prominence': relative, 'accepted': accepted})
+    return peaks[accepted], candidates
