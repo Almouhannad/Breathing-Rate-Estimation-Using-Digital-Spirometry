@@ -88,3 +88,20 @@ def autocorrelation(x, fs, max_lag_s=10):
     else:
         ac[:] = np.nan
     return np.arange(n)/fs, ac
+
+
+def estimate_acf_rate(envelope, fs, lag_range=(0.5, 8.0)):
+    """Estimate breaths/min from the strongest positive ACF peak.
+
+    Search only up to half the window length to retain enough overlap.
+    Return rate, selected lag and normalized ACF height (NaN if no peak).
+    """
+    lag, ac = autocorrelation(envelope, fs, max_lag_s=lag_range[1])
+    peaks, _ = signal.find_peaks(ac)
+    max_lag = min(lag_range[1], len(envelope)/(2*fs))
+    peaks = peaks[(lag[peaks] >= lag_range[0]) & (lag[peaks] <= max_lag)
+                  & (ac[peaks] > 0)]
+    if len(peaks) == 0:
+        return np.nan, np.nan, np.nan
+    k = peaks[np.argmax(ac[peaks])]
+    return 60/lag[k], lag[k], ac[k]
