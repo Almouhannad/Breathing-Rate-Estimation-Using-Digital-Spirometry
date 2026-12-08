@@ -149,3 +149,10 @@ def suppress_close_peaks(peaks, prominence, min_gap_s, fs):
         if all(abs(peaks[i]-peaks[j])/fs >= min(gap[i], gap[j]) for j in kept):
             kept.append(i)
     return np.array(sorted(kept), dtype=int)
+
+
+def interval_rate(times, start, end):
+    """Rate from the median interval with both events in [start, end)."""
+    times = np.asarray(times)
+    inside = times[(times >= start) & (times < end)]
+    return 60 / np.median(np.diff(inside)) if len(inside) >= 2 else np.nan
