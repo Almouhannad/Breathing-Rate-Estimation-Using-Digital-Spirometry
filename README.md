@@ -250,10 +250,10 @@ python -m jupyter nbconvert --to notebook --execute \
 To regenerate just the audio table without executing the notebook, use this command **from the repository root**:
 
 ```bash
-python -c "from pathlib import Path; from validation_and_recovery_analysis.run_pipeline import build_audio_rates; build_audio_rates(Path.cwd(), 'full')"
+python -c "python -m validation_and_recovery_analysis.run_pipeline --duration-mode full"
 ```
 
-Replace `full` with `nominal` for cropped recordings. This command calls the batch-processing function directly with the correct project root. The current script's direct command-line entry point resolves its own directory as the root, so use the function invocation above unless that entry point has been corrected.
+Replace `full` with `nominal` for cropped recordings.
 
 ## 6. Final respiratory rate pipeline
 
