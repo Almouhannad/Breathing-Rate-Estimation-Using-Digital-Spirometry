@@ -1,0 +1,14 @@
+# Recommended Python: 3.12.x
+# System dependencies (install separately): FFmpeg + ffprobe on PATH;
+# mpv on PATH for the Python video labeler (Unix-domain socket support).
+
+# Scientific computing, signal processing and data analysis
+numpy==2.2.6
+scipy==1.15.3
+pandas==2.2.3
+matplotlib==3.10.3
+
+# Interactive notebooks (Jupyter / VS Code)
+ipython==8.37.0
+ipykernel==6.29.5
+notebook==7.4.3
