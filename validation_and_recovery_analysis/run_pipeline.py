@@ -62,6 +62,6 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--duration-mode', choices=['nominal', 'full'], default='nominal')
     args = parser.parse_args()
-    root = Path(__file__).resolve().parent
+    root = Path(__file__).resolve().parents[1]
     audio = build_audio_rates(root, args.duration_mode)
     print(f'Wrote audio_rates.csv ({len(audio)} windows, {audio.file.nunique()} recordings).')
