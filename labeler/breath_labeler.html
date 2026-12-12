@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Breath labeler</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!--
+  breath_labeler.html - browser version of breath_labeler.py
+  Open this file in any modern browser (Chrome, Edge, Firefox, Safari). No install, no internet needed.
+  Videos are played locally and never uploaded anywhere.
+  Output: <video name>_labels.txt, tab-separated: cycle, time_s, time_hms (same format as breath_labeler.py).
+-->
+<style>
+  :root { --bg:#f6f7f9; --panel:#fff; --line:#dfe3e8; --text:#1d2330; --muted:#6b7380; --accent:#2563eb; --mark:#dc2626; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.45 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background:var(--bg); color:var(--text); }
+  header { padding:12px 20px; background:var(--panel); border-bottom:1px solid var(--line); display:flex; gap:16px; align-items:center; flex-wrap:wrap; }
+  header h1 { font-size:16px; margin:0 12px 0 0; }
+  main { display:grid; grid-template-columns: minmax(0,1fr) 300px; gap:16px; padding:16px 20px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px; }
+  video { width:100%; max-height:70vh; background:#000; border-radius:6px; display:block; }
+  #drop { border:2px dashed var(--line); border-radius:8px; padding:48px 16px; text-align:center; color:var(--muted); }
+  #drop.over { border-color:var(--accent); color:var(--accent); }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:10px; }
+  .stat { font-variant-numeric: tabular-nums; }
+  .big { font-size:20px; font-weight:600; }
+  button, label.btn { font:inherit; padding:6px 12px; border:1px solid var(--line); background:#fff; border-radius:6px; cursor:pointer; }
+  button:hover, label.btn:hover { border-color:var(--accent); }
+  button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+  button:disabled { opacity:.45; cursor:default; }
+  input[type=number] { width:64px; font:inherit; padding:4px 6px; }
+  #timeline { width:100%; height:34px; margin-top:10px; cursor:pointer; display:block; }
+  #flash { position:fixed; top:16px; left:50%; transform:translateX(-50%); background:rgba(20,24,33,.88); color:#fff; padding:8px 14px; border-radius:6px; opacity:0; transition:opacity .2s; pointer-events:none; font-variant-numeric:tabular-nums; }
+  #flash.show { opacity:1; }
+  ul { list-style:none; margin:0; padding:0; }
+  #queue li { padding:4px 6px; border-radius:4px; cursor:pointer; display:flex; justify-content:space-between; gap:6px; }
+  #queue li.active { background:#e8efff; font-weight:600; }
+  #queue li .n { color:var(--muted); font-variant-numeric:tabular-nums; }
+  #marks { max-height:38vh; overflow:auto; margin-top:6px; font-variant-numeric:tabular-nums; }
+  #marks li { display:flex; justify-content:space-between; padding:2px 4px; border-bottom:1px solid #f0f2f5; cursor:pointer; }
+  #marks li:hover { background:#f6f8fb; }
+  #marks li button { padding:0 6px; border:none; color:var(--muted); background:none; }
+  h2 { font-size:13px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); margin:0 0 6px; }
+  kbd { font:12px ui-monospace, monospace; border:1px solid var(--line); border-bottom-width:2px; border-radius:4px; padding:0 5px; background:#fafbfc; }
+  table.keys td { padding:2px 6px 2px 0; vertical-align:top; }
+  .muted { color:var(--muted); }
+  .hidden { display:none !important; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Breath labeler</h1>
+  <label class="btn">Open videos…<input id="videoInput" type="file" accept="video/*" multiple hidden></label>
+  <label class="btn" title="Load an existing _labels.txt to continue labelling">Load labels…<input id="labelInput" type="file" accept=".txt,.tsv,text/plain" multiple hidden></label>
+  <span class="muted">Frame rate for , / . stepping:</span>
+  <input id="fps" type="number" min="1" max="240" value="30"> <span class="muted">fps</span>
+</header>
+
+<main>
+  <section class="panel">
+    <div id="drop">Drop video files here, or use <b>Open videos…</b><br><span class="muted">Videos stay on your computer.</span></div>
+    <div id="player" class="hidden">
+      <video id="video" controls preload="auto"></video>
+      <canvas id="timeline" title="Click to seek. Red ticks = marked breaths."></canvas>
+      <div class="row">
+        <span class="stat big" id="time">00:00:00.000</span>
+        <span class="stat muted" id="dur"></span>
+        <span class="stat" id="rate">1.00×</span>
+        <span style="flex:1"></span>
+        <span class="stat big" id="count">0 cycles</span>
+      </div>
+      <div class="row">
+        <button class="primary" id="markBtn">Mark (m)</button>
+        <button id="undoBtn">Undo (u)</button>
+        <button id="downloadBtn">Download labels</button>
+        <button id="downloadAllBtn">Download all</button>
+        <button id="nextBtn">Next video (q)</button>
+        <button id="clearBtn" title="Delete all marks for this video">Clear</button>
+      </div>
+    </div>
+  </section>
+
+  <aside>
+    <div class="panel">
+      <h2>Keys</h2>
+      <table class="keys">
+        <tr><td><kbd>m</kbd></td><td>mark a breathing cycle at the current time</td></tr>
+        <tr><td><kbd>u</kbd></td><td>undo the last mark</td></tr>
+        <tr><td><kbd>Space</kbd></td><td>play / pause</td></tr>
+        <tr><td><kbd>,</kbd> <kbd>.</kbd></td><td>one frame back / forward</td></tr>
+        <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>seek 5 s</td></tr>
+        <tr><td><kbd>[</kbd> <kbd>]</kbd></td><td>slower / faster</td></tr>
+        <tr><td><kbd>q</kbd></td><td>download labels, next video</td></tr>
+      </table>
+      <p class="muted" style="margin:8px 0 0">Marks are kept in this browser between sessions. Download the labels file to keep them for good.</p>
+    </div>
+    <div class="panel" style="margin-top:12px">
+      <h2>Videos</h2>
+      <ul id="queue"><li class="muted">None loaded</li></ul>
+    </div>
+    <div class="panel" style="margin-top:12px">
+      <h2>Marks <span class="muted" id="unsaved"></span></h2>
+      <ul id="marks"></ul>
+    </div>
+  </aside>
+</main>
+<div id="flash"></div>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const video = $("video"), canvas = $("timeline");
+const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2];
+
+// queue: [{file, url, marks:[seconds], dirty:bool}]
+let queue = [], cur = -1;
+
+function fmtTime(t) {
+  let ms = Math.round(t * 1000);
+  const h = Math.floor(ms / 3600000); ms -= h * 3600000;
+  const m = Math.floor(ms / 60000);   ms -= m * 60000;
+  const s = Math.floor(ms / 1000);    ms -= s * 1000;
+  const p = (n, w) => String(n).padStart(w, "0");
+  return `${p(h,2)}:${p(m,2)}:${p(s,2)}.${p(ms,3)}`;
+}
+const stem = name => name.replace(/\.[^.]+$/, "");
+const labelName = item => stem(item.file.name) + "_labels.txt";
+const storeKey = item => `breathlabels:${item.file.name}:${item.file.size}`;
+
+function flash(msg) {
+  const f = $("flash"); f.textContent = msg; f.classList.add("show");
+  clearTimeout(flash.t); flash.t = setTimeout(() => f.classList.remove("show"), 1300);
+}
+
+// ---- persistence (light convenience only; the downloaded file is the real output) ----
+function persist(item) {
+  try { localStorage.setItem(storeKey(item), JSON.stringify(item.marks)); } catch (e) {}
+}
+function restore(item) {
+  try { const v = JSON.parse(localStorage.getItem(storeKey(item)) || "null"); return Array.isArray(v) ? v : null; }
+  catch (e) { return null; }
+}
+
+// ---- labels file I/O (same format as breath_labeler.py) ----
+function toTSV(marks) {
+  const rows = ["cycle\ttime_s\ttime_hms"];
+  [...marks].sort((a, b) => a - b).forEach((t, i) => rows.push(`${i + 1}\t${t.toFixed(3)}\t${fmtTime(t)}`));
+  return rows.join("\n") + "\n";
+}
+function parseTSV(text) {
+  const lines = text.split(/\r?\n/).filter(l => l.trim());
+  if (!lines.length) return [];
+  const head = lines[0].split("\t");
+  const col = head.indexOf("time_s");
+  if (col < 0) throw new Error("no time_s column");
+  return lines.slice(1).map(l => parseFloat(l.split("\t")[col])).filter(Number.isFinite);
+}
+function download(item) {
+  const blob = new Blob([toTSV(item.marks)], { type: "text/tab-separated-values" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = labelName(item);
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  item.dirty = false; render();
+  flash(`Saved ${item.marks.length} cycles → ${labelName(item)}`);
+}
+
+// ---- loading videos / labels ----
+function addVideos(files) {
+  const vids = [...files].filter(f => f.type.startsWith("video/") || /\.(mp4|mkv|mov|avi|webm|m4v|wmv|flv)$/i.test(f.name));
+  if (!vids.length) return;
+  vids.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  for (const f of vids) {
+    if (queue.some(q => q.file.name === f.name && q.file.size === f.size)) continue;
+    const item = { file: f, url: URL.createObjectURL(f), marks: [], dirty: false };
+    const saved = restore(item);
+    if (saved && saved.length) { item.marks = saved; item.dirty = true; }
+    queue.push(item);
+  }
+  if (cur < 0) open(0); else render();
+}
+async function addLabels(files) {
+  for (const f of files) {
+    const match = queue.find(q => labelName(q) === f.name || stem(q.file.name) + "_labels" === stem(f.name));
+    const target = match || queue[cur];
+    if (!target) { flash("Open the video first, then load its labels"); continue; }
+    try {
+      target.marks = parseTSV(await f.text()); target.dirty = false; persist(target);
+      flash(`Loaded ${target.marks.length} cycles for ${target.file.name}`);
+    } catch (e) { flash(`Could not read ${f.name}`); }
+  }
+  render();
+}
+function open(i) {
+  if (i < 0 || i >= queue.length) return;
+  cur = i;
+  const item = queue[i];
+  video.src = item.url; video.playbackRate = 1;
+  $("drop").classList.add("hidden"); $("player").classList.remove("hidden");
+  document.title = `[${i + 1}/${queue.length}] ${item.file.name} – Breath labeler`;
+  if (item.marks.length) flash(`${item.file.name} – resumed with ${item.marks.length} cycles`);
+  render();
+}
+function next() {
+  const item = queue[cur];
+  if (item && item.dirty) download(item);
+  if (cur + 1 < queue.length) open(cur + 1);
+  else flash("That was the last video");
+}
+
+// ---- actions ----
+function mark() {
+  const item = queue[cur]; if (!item || !Number.isFinite(video.currentTime)) return;
+  const t = video.currentTime;
+  item.marks.push(t); item.dirty = true; persist(item);
+  flash(`Cycle ${item.marks.length} @ ${fmtTime(t)}`); render();
+}
+function undo() {
+  const item = queue[cur]; if (!item) return;
+  if (!item.marks.length) { flash("Nothing to undo"); return; }
+  const t = item.marks.pop(); item.dirty = true; persist(item);
+  flash(`Undid mark @ ${fmtTime(t)}   (${item.marks.length} cycles)`); render();
+}
+function removeAt(t) {
+  const item = queue[cur]; const k = item.marks.indexOf(t);
+  if (k >= 0) { item.marks.splice(k, 1); item.dirty = true; persist(item); render(); }
+}
+function step(dir) {
+  video.pause();
+  const fps = Math.max(1, +$("fps").value || 30);
+  video.currentTime = Math.min(Math.max(0, video.currentTime + dir / fps), video.duration || 0);
+}
+function seek(d) { video.currentTime = Math.min(Math.max(0, video.currentTime + d), video.duration || 0); }
+function speed(dir) {
+  let k = SPEEDS.findIndex(s => Math.abs(s - video.playbackRate) < 1e-6); if (k < 0) k = 3;
+  k = Math.min(Math.max(0, k + dir), SPEEDS.length - 1);
+  video.playbackRate = SPEEDS[k]; flash(`Speed ${SPEEDS[k]}×`); render();
+}
+
+// ---- rendering ----
+function render() {
+  const item = queue[cur];
+  // queue
+  const q = $("queue"); q.innerHTML = "";
+  if (!queue.length) q.innerHTML = '<li class="muted">None loaded</li>';
+  queue.forEach((it, i) => {
+    const li = document.createElement("li");
+    li.className = i === cur ? "active" : "";
+    li.innerHTML = `<span></span><span class="n">${it.marks.length}${it.dirty ? " •" : ""}</span>`;
+    li.firstChild.textContent = it.file.name;
+    li.onclick = () => open(i);
+    q.appendChild(li);
+  });
+  if (!item) return;
+  $("count").textContent = `${item.marks.length} cycles`;
+  $("rate").textContent = `${video.playbackRate.toFixed(2)}×`;
+  $("unsaved").textContent = item.dirty ? "· not downloaded yet" : "";
+  // marks list (newest first)
+  const ul = $("marks"); ul.innerHTML = "";
+  const sorted = [...item.marks].sort((a, b) => a - b);
+  for (let k = sorted.length - 1; k >= 0; k--) {
+    const t = sorted[k];
+    const li = document.createElement("li");
+    li.innerHTML = `<span>${k + 1}</span><span>${fmtTime(t)}</span>`;
+    const del = document.createElement("button"); del.textContent = "×"; del.title = "Delete this mark";
+    del.onclick = e => { e.stopPropagation(); removeAt(t); };
+    li.appendChild(del);
+    li.onclick = () => { video.currentTime = t; };
+    ul.appendChild(li);
+  }
+  drawTimeline();
+}
+function drawTimeline() {
+  const item = queue[cur]; if (!item) return;
+  const dpr = window.devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight;
+  canvas.width = w * dpr; canvas.height = h * dpr;
+  const c = canvas.getContext("2d"); c.scale(dpr, dpr);
+  c.fillStyle = "#eef1f5"; c.fillRect(0, 8, w, h - 16);
+  const d = video.duration;
+  if (Number.isFinite(d) && d > 0) {
+    c.fillStyle = "#c7d2fe"; c.fillRect(0, 8, w * video.currentTime / d, h - 16);
+    c.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--mark");
+    for (const t of item.marks) c.fillRect(Math.round(w * t / d) - 1, 2, 2, h - 4);
+    c.fillStyle = "#1d2330"; c.fillRect(Math.round(w * video.currentTime / d) - 1, 0, 2, h);
+  }
+}
+function tick() {
+  if (queue[cur]) {
+    $("time").textContent = fmtTime(video.currentTime || 0);
+    drawTimeline();
+  }
+  requestAnimationFrame(tick);
+}
+
+// ---- events ----
+video.addEventListener("loadedmetadata", () => { $("dur").textContent = "/ " + fmtTime(video.duration); render(); });
+video.addEventListener("ratechange", render);
+canvas.addEventListener("click", e => {
+  const d = video.duration; if (!Number.isFinite(d)) return;
+  const r = canvas.getBoundingClientRect();
+  video.currentTime = d * (e.clientX - r.left) / r.width;
+});
+$("videoInput").onchange = e => { addVideos(e.target.files); e.target.value = ""; };
+$("labelInput").onchange = e => { addLabels(e.target.files); e.target.value = ""; };
+$("markBtn").onclick = mark;
+$("undoBtn").onclick = undo;
+$("nextBtn").onclick = next;
+$("downloadBtn").onclick = () => queue[cur] && download(queue[cur]);
+$("downloadAllBtn").onclick = () => queue.filter(q => q.marks.length).forEach((q, i) => setTimeout(() => download(q), i * 300));
+$("clearBtn").onclick = () => {
+  const item = queue[cur];
+  if (item && item.marks.length && confirm(`Delete all ${item.marks.length} marks for ${item.file.name}?`)) {
+    item.marks = []; item.dirty = true; persist(item); render();
+  }
+};
+// buttons should not keep keyboard focus (Space would click them)
+document.querySelectorAll("button").forEach(b => b.addEventListener("mouseup", () => b.blur()));
+
+const drop = $("drop");
+["dragenter", "dragover"].forEach(ev => document.addEventListener(ev, e => { e.preventDefault(); drop.classList.add("over"); }));
+["dragleave", "drop"].forEach(ev => document.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove("over"); }));
+document.addEventListener("drop", e => {
+  const files = [...e.dataTransfer.files];
+  addVideos(files);
+  addLabels(files.filter(f => /\.(txt|tsv)$/i.test(f.name)));
+});
+
+document.addEventListener("keydown", e => {
+  if (e.target.tagName === "INPUT" || e.ctrlKey || e.metaKey || e.altKey || !queue[cur]) return;
+  const actions = {
+    "m": mark, "M": mark, "u": undo, "U": undo, "q": next, "Q": next,
+    " ": () => (video.paused ? video.play() : video.pause()),
+    ",": () => step(-1), ".": () => step(1),
+    "ArrowLeft": () => seek(-5), "ArrowRight": () => seek(5),
+    "[": () => speed(-1), "]": () => speed(1),
+  };
+  const fn = actions[e.key];
+  if (!fn) return;
+  e.preventDefault(); e.stopPropagation();   // stop the native video controls handling the same key
+  if (e.repeat && (e.key === "m" || e.key === "M")) return;  // a held key should not add many marks
+  fn();
+}, true);
+
+window.addEventListener("beforeunload", e => {
+  if (queue.some(q => q.dirty)) { e.preventDefault(); e.returnValue = ""; }
+});
+window.addEventListener("resize", drawTimeline);
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>
