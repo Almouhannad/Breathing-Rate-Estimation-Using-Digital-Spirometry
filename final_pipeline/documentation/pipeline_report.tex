@@ -1,0 +1,608 @@
+\documentclass[10pt,a4paper]{article}
+
+\usepackage[margin=1.8cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage[hidelinks]{hyperref}
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{3pt}
+
+\setlength{\textfloatsep}{10pt plus 2pt minus 2pt}
+\setlength{\floatsep}{8pt plus 2pt minus 2pt}
+\setlength{\intextsep}{8pt plus 2pt minus 2pt}
+
+\newcommand{\bpm}{\ensuremath{\mathrm{breaths/min}}}
+
+\title{Breathing Rate Estimation Using Digital Spirometry\\\large Signal Processing Pipeline: Development and Validation}
+\author{Almouhannad Hafez, Gergely Fontos, Izel Maria Avila Rodriguez}
+
+\begin{document}
+
+\section{Problem definition and objectives}
+The aim is to estimate respiratory rate (RR) from the acoustic signal
+recorded by a digital spirometer and to evaluate the estimates against video-based respiratory
+measurements.
+
+The development follows the biomedical signal processing sequence of signal acquisition and
+representation, noise filtering, event detection, and feature extraction. We compare direct event
+counting, calibrated counting, Fourier-based estimation and autocorrelation (ACF), and investigate
+their failure cases. The final method combines ACF with an event-based decision rule. Post-exercise
+recordings are included in the validation to test the estimator under different breathing conditions.
+
+\subsection*{Overview of the final pipeline}
+Figure~\ref{fig:pipeline} summarizes the final offline estimator. The waveform is optionally
+filtered, transformed into a 100 Hz RMS envelope, and then processed along two complementary
+branches. Branch A estimates the dominant respiratory period from the strongest positive ACF peak in
+each 20 s window. Branch B detects prominent acoustic events and derives an interval-based guide
+rate. Stage C compares the original ACF rate with the guide and tests harmonic alternatives when the
+two disagree. This decision rule was introduced to resolve octave and harmonic errors caused by
+multiple acoustic events within one respiratory cycle. The same event-detection branch also provides
+event counts and count-based rates.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[height=13cm]{assets/00_pipeline_overview.png}
+    \caption{Overview of the final respiratory-rate estimation pipeline.}
+    \label{fig:pipeline}
+\end{figure}
+
+\section{Data and evaluation strategy}
+The acoustic recordings are mono signals sampled at $f_s=48$ kHz. The nominal baseline and
+post-exercise durations are 60 and 180 s. The final dataset comprises two participants, two exercise
+durations (60 and 120 s), and three repetitions per participant and duration: 12 trials and 24
+recordings. The recording identifier distinguishes participant, session, repetition and condition.
+
+Two annotation formats were used during development. The first exploratory experiments (the initial
+seven notebooks in the \texttt{experiments} folder) used manual breath counts in consecutive 10 s
+video windows. These labels were sufficient for coarse comparison between preprocessing options, but
+they were not sufficient to localize errors in time or to understand why the estimator failed. Later
+experiments used timestamps of the onset of inspiration, identified by the beginning of chest
+expansion. This second format made it possible to compare rates through inter-breath intervals,
+inspect local failures window by window, and distinguish harmonic ACF errors from missed or extra
+acoustic events. The timestamps allow a more informative interval-based comparison than integer counts.
+For a window of length $W$, one count changes the reference rate by $60/W$; for 10 s this is 6 \bpm.
+
+We distinguish four evaluation stages: initial experiments on a pilot baseline/post-exercise pair;
+development with onset annotations (primarily \texttt{fonti\_01\_01}, with \texttt{izel\_01\_01}
+used in the subsequent failure analysis); an independent evaluation of the frozen original estimator
+on the remaining ten trials (20 recordings); and retrospective evaluation of the refined estimator.
+The last evaluation uses all 24 recordings and a revised reference definition. It is not a new
+independent test. The annotation totals in the early timestamp-based outputs differ from those in
+the final analysis for the same recording identifiers, so results from these stages are reported
+separately, rather than combined into a single accuracy comparison.
+
+\section{Initial signal analysis and preprocessing}
+\subsection{Signal representation and spectral analysis}
+For the purpose of initial signal analysis, we assume an
+additive noise model
+\[
+    x[n] = s[n] + \eta[n]
+\]
+where $s[n]$ denotes the respiratory acoustic component and $\eta[n]$ represents additive noise and artifacts.
+This is a simplifying assumption based on the approximate linear superposition of acoustic signals. Multiplicative
+distortions, such as variations in recording gain, are not explicitly modelled.
+
+Time-domain inspection revealed recurring groups of acoustic activity, varying amplitudes and alternating
+peak shapes. In the two pilot recordings, the sample mean was close to zero, indicating a negligible DC offset.
+No samples approached the limits of the digital amplitude range, suggesting the absence of digital clipping.
+Welch power spectral density (PSD) estimation with 8192-sample Hann windows and 50\% overlap showed
+prominent components near 350 and 600~Hz and between 1000 and 1400~Hz. Approximately 96\% of the spectral
+power was concentrated between 300 and 1600~Hz. The STFT revealed recurring acoustic events distributed over a
+broad frequency range, with spectral content varying over time. The frequencies of the acoustic signal are much
+higher than the respiratory cycle frequency. Therefore, respiratory periodicity is estimated from the slow variations
+in acoustic energy rather than directly from the raw audio spectrum.
+\begin{figure}[!htbp]
+    \centering
+    \includegraphics[width=0.80\linewidth]{assets/01_pilot_psd.png}
+    \caption{Welch PSD of the pilot recordings. Most power lies below 1600 Hz.}
+\end{figure}
+
+\subsection{Linear filtering}
+Candidate narrowband and broadband Butterworth bandpass filters were compared. The design order was
+three (six poles for the bandpass transfer function), with all poles inside the unit circle.
+Forward--backward filtering gives an effective magnitude response $|H(e^{j\omega})|^2$ and avoids
+phase delay away from boundaries. The specified cutoff frequencies consequently have about $-6$ dB
+attenuation in the effective response. The 200--1600 Hz candidate retained about 86--91\% of the
+pilot signal power; the 800--1600 Hz candidate retained about 51--52\%. Different frequency bands emphasized
+different acoustic events, while high-amplitude transients could remain after filtering. Therefore, a higher
+proportion of retained signal power did not necessarily indicate better preservation of respiratory information.
+Filter selection was based on the temporal structure of the envelope and the performance of respiratory rate estimation,
+rather than retained power alone.
+\begin{figure}[!htbp]
+    \centering
+    \includegraphics[width=0.78\linewidth]{assets/02_filter_response.png}
+    \caption{Effective magnitude responses of the candidate Butterworth filters (forward--backward
+        filtering).}
+\end{figure}
+
+\subsection{Nonlinear transformation: local energy envelope}
+Following the event-detection procedure, we compared moving RMS, Hann-weighted local energy and the
+smoothed Hilbert envelope. They gave similar representations of the main acoustic events. The local
+energy method was selected for simplicity. In the final implementation, a 10 ms frame contains
+$L=480$ samples of the (optionally) filtered signal $y[n]$. Its mean square amplitude is
+\begin{equation}
+    p[m]=\frac{1}{L}\sum_{n=0}^{L-1} y^2[mL+n]
+\end{equation}
+The local energy sequence is smoothed with a centered, unit-sum Hann window $h[k]$, and the square
+root gives the RMS envelope
+\begin{equation}
+    a[m]=\sqrt{\sum_{k=-K}^{K}h[k]p[m-k]},\qquad \sum_{k=-K}^{K}h[k]=1.
+\end{equation}
+The envelope sampling frequency is $f_a=100$ Hz. Reflection padding is used in the final
+implementation to reduce boundary attenuation. Smoothing durations of 0.15, 0.35, 0.60 and 0.90 s
+were inspected. The 0.35 s window suppresses rapid fluctuations while preserving the temporal
+structure of the acoustic events; longer windows may merge neighboring peaks.
+\begin{figure}[!htbp]
+    \centering
+    \includegraphics[width=0.77\linewidth]{assets/03_envelope_smoothing.png}
+    \caption{Effect of Hann smoothing duration on the pilot envelopes after 200--1600 Hz filtering.
+        }
+\end{figure}
+
+\section{First estimation approaches: count-based pilot experiments}
+This section summarizes the development stage based on the original 10 s count labels. These
+experiments were useful for selecting the acoustic representation and identifying obvious
+limitations of simple event-counting approaches, but their evaluation granularity was limited by the
+annotation format.
+\subsection{Direct acoustic event counting}
+Local maxima of the envelope were detected using peak prominence and minimum separation. A minimum
+distance is needed to prevent the detection of small fluctuations as separate events. However, the
+same parameter can suppress genuine respiratory events. With the 200--1600 Hz filter and 0.60 s
+smoothing, increasing the minimum peak distance from 0.70 to 1.50 s changed the baseline count from
+42 to 26 and the post-exercise count from 137 to 70. The corresponding video counts were 25 and 86.
+The best configurations differed between the recordings. The lowest mean MAE across the two
+conditions using one configuration was 0.528 breaths per 10 s window. The representative shared
+configuration underestimated the post-exercise count; its post-exercise MAE was 5.333 \bpm, worse
+than a constant-rate benchmark (4.667 \bpm). Thus, the assumption of one detectable peak per
+respiratory cycle was not reliable.
+
+\subsection{Fourier and autocorrelation-based estimation}
+To avoid explicitly counting events, we investigated the periodicity of the local energy envelope.
+Fourier-based estimation selects a dominant spectral frequency in the respiratory range and converts
+it to a rate, $\widehat{\mathrm{RR}}=60 f_{\mathrm{peak}}$. Autocorrelation instead identifies a
+repeating temporal pattern, with $\widehat{\mathrm{RR}}=60/T_{\mathrm{peak}}$. In the pilot
+recordings, the envelope spectra showed components near 0.35 and 0.70 Hz during baseline and 0.39
+and 0.78 Hz after exercise. When the audio signal was filtered in the 300-500 Hz band, the lower-frequency
+component was more prominent in the envelope spectrum. In other frequency bands, the second harmonic was often more prominent.
+This indicates that the choice of acoustic frequency band can affect respiratory periodicity estimation and may lead to an
+estimated rate twice the actual respiratory rate. ACF peaks appeared near 2.75 and 2.56 s,
+respectively, and in some configurations at approximately half these lags. This is consistent with
+harmonic ambiguity caused by multiple acoustic events per cycle. None of the tested spectral
+configurations outperformed the constant-rate benchmark on the post-exercise pilot recording.
+Longer analysis windows improve spectral resolution but reduce the ability to track temporal changes in respiratory rate.
+Without zero padding, the DFT frequency bin spacing is $\Delta f = 1/W$ Hz, corresponding to $60/W$ breaths/min,
+where $W$ is the window duration in seconds.
+
+\subsection{Calibrated acoustic event counting}
+We then tested whether an empirical conversion factor could compensate for multiple detected events.
+Given the baseline reference count $N_B$ and detected count $E_B$, we defined
+\begin{equation}
+    g_B=\frac{N_B}{E_B},\qquad \widehat{\mathrm{RR}}_W=\frac{60g_BE_W}{W}.
+\end{equation}
+The selected configuration used a 200--1600 Hz bandpass, 0.35 s smoothing, a prominence factor of
+0.15 and a minimum distance of 0.70 s. From 25 reference breaths and 42 acoustic events,
+$g_B=0.5952$. Applying it without recalibration to the post-exercise recording gave about 81.55
+equivalent breaths (reference: 86). The 10 s window MAE decreased from 5.333 to 1.929 \bpm\ (RMSE
+2.508, bias $-1.484$ \bpm). However, the calibration factors obtained from individual 20 s baseline
+segments ranged from 0.467 to 0.769. Increasing the minimum distance to 1 s raised the post-exercise
+MAE to 3.593 \bpm\ even after recalibration. The predicted mean post-exercise rate also varied from
+about 23.62 to 30.44 \bpm\ depending on the baseline segment excluded from calibration. These
+sensitivity experiments showed that an empirical constant was not a stable description of the
+acoustic event-to-breath relationship. This motivated the use of timestamp-based references and an
+estimator that does not require reference-derived calibration.
+\begin{figure}[!htbp]
+    \centering
+    \includegraphics[width=0.82\linewidth]{assets/04_pilot_calibration.png}
+    \caption{Pilot post-exercise breath counts and errors in 10 s windows. Baseline-calibrated
+        counting is compared with direct counting and a fixed two-event model.}
+\end{figure}
+
+\section{Timestamp-based estimator development}
+\subsection{Autocorrelation and respiratory period}
+In the second development stage, onset timestamps enabled the computation of inter-breath intervals.
+The reference for the early ACF experiments was $60/\operatorname{median}(t_{i+1}-t_i)$, using
+intervals whose two endpoints lie within the analysis window. The recording \texttt{fonti\_01\_01}
+was mainly used for development. More than 99\% of its spectral power was between 100 and 1600 Hz. A raw
+RMS envelope produced a dominant ACF peak close to the video period in all eight 30 s windows in the
+initial exploration.
+
+For an envelope segment $a[m]$ with $N$ samples, let $u[m]=a[m]-\bar a$. The implemented normalized
+autocorrelation is
+\begin{equation}
+    r[k]=\frac{\sum_{m=0}^{N-k-1}u[m]u[m+k]}{\sum_{m=0}^{N-1}u^2[m]},\qquad k\geq 0.
+\end{equation}
+We select the strongest positive local maximum among lags from 0.5 to 8 s, additionally restricted
+to half the window duration. Let $k_0$ denote the lag of the strongest eligible ACF peak in samples,
+and $f_a=100$ Hz denote the envelope sampling frequency. The estimated respiratory period is $T_0=k_0/f_a$
+in seconds, and the corresponding respiratory rate is $R_0=60/T_0$ in breaths/min. If no eligible peak is found,
+the algorithm returns a missing estimate.
+
+On the development trial, raw-envelope ACF achieved MAEs of approximately 0.63, 0.50 and 0.42
+\bpm\ for 10, 20 and 30 s non-overlapping windows. Bandpass filtering made little difference in this
+trial. However, a high ACF peak does not by itself guarantee that the selected period is the true respiratory
+period.
+
+\subsection{Local prominence and acoustic event intervals}
+For each envelope peak, the prominence $P_i$ is compared with a local amplitude range: the
+difference between the 90th and 10th percentiles in an 8 s centered neighborhood. The peak is
+accepted when
+\begin{equation}
+    P_i \geq 0.45\,(Q_{90,i}-Q_{10,i}).
+\end{equation}
+Candidates are initially separated by at least 1.5 s. A second suppression step retains the more
+prominent candidate when peaks are closer than 2 s. The event-interval estimate is
+$R_e=60/\operatorname{median}(d_{i+1}-d_i)$ for detected peak times $d_i$ within the window; at
+least two events are required. The count-based estimate $60E_W/W$ is retained for comparison. These
+times identify dominant acoustic events, not verified inspiration onsets.
+
+Initially, local prominence detection identified 17 baseline and 59
+post-exercise acoustic events, compared with 17 and 56 video
+annotations, respectively. Two peak suppression strategies were
+evaluated: a fixed minimum separation of 2 s and an adaptive
+minimum separation defined as
+\begin{equation}
+    d_i = \max(1.5, 0.65T_i),
+\end{equation}
+where $T_i$ is the respiratory period estimated by the original ACF
+within a local 20 s window around the $i$-th candidate peak.
+The factor 0.65 was introduced as a heuristic parameter to suppress
+secondary peaks within the same respiratory cycle while allowing
+variations in breathing period. If no valid ACF period was available,
+a minimum separation of 1.5 s was used. When comparing two candidate
+peaks, the smaller of their corresponding minimum separations was
+applied.
+
+Both strategies removed the same three secondary peaks, yielding
+total counts that matched the video annotations on this development
+trial. The fixed rule was selected because it was simpler and the
+adaptive approach provided no additional improvement on this trial.
+However, matching total counts does not establish correct individual
+event matching. Furthermore, a minimum separation of 2 s limits the
+event-based rate to approximately 30 \bpm, which is a limitation
+when analysing higher respiratory rates.
+
+\subsection{Window selection and frozen estimator}
+Hypothetical audio--video offsets from $-1$ to $+1$ s were tested on a common interior grid. The 20
+and 30 s windows were relatively insensitive to these offsets. The primary window was fixed at 20 s,
+with 5 s hop for time courses and 20 s hop for accuracy summaries; 30 s was retained for comparison.
+The raw ACF and fixed event detector were frozen before the independent evaluation, with filtering and
+period-aware suppression optional. On the development trial, the frozen 20 s ACF estimator achieved MAE 0.495 and RMSE 0.670 \bpm, with 100\% coverage.
+
+\section{Independent evaluation of the original estimator}
+Ten trials (20 recordings) not used in development were evaluated without adjusting the estimator or
+the nominal synchronization offset. There were 120 non-overlapping 20 s windows. The raw ACF method
+obtained 118 valid estimate--reference pairs and 99.17\% estimate availability. Its MAE was 3.826
+\bpm\ and RMSE was 8.400 \bpm. The MAE differed substantially between the participants: 0.455
+\bpm\ for Fonti and 7.312 \bpm\ for Izel. The bandpass filter alone did not resolve this difference.
+The fixed event-interval estimator was more consistent, especially with bandpass filtering (MAE
+1.400 \bpm). Period-aware suppression improved some post-exercise results but increased baseline
+error.
+
+These results indicated that the major remaining problem was not simply external noise. In several
+windows, the original ACF selected an approximately half-cycle or multiple-cycle lag. An analysis of
+the two exploratory trials found two baseline windows for Izel with reference rates 18.490 and
+21.509 \bpm\ but ACF estimates 38.710 and 42.254 \bpm, respectively. Alternative ACF peaks were
+present; one of these two windows had an alternative within 10\% of the reference. The
+event-interval estimates were less affected by these errors. This analysis motivated a decision rule
+using event intervals to guide the selection of an ACF peak, rather than changing the reference or
+fitting a participant-specific gain.
+
+\section{Event-guided autocorrelation}
+\subsection{Decision rule}
+Let $T_0$ denote the lag of the original selected ACF peak and $T_j$ any other eligible peak lag.
+Let $R_j=60/T_j$ and define the disagreement with the independently computed fixed event rate $R_e$
+as
+\begin{equation}
+    D_j=\left|\log\frac{R_j}{R_e}\right|.
+\end{equation}
+The following rule is applied to each window:
+\begin{enumerate}
+    \item If no ACF peak exists, return a missing estimate. If the event rate is unavailable, retain
+        the original ACF estimate. If $D_0\leq\log(1.25)$, retain it and flag agreement.
+    \item Otherwise consider candidate peaks with $q_j=\max(T_j/T_0,T_0/T_j)$ within 15\% of 2 or 3,
+        i.e. $|q_j/h-1|\leq0.15$ for $h\in\{2,3\}$.
+    \item Require $r(T_j)\geq 0.5r(T_0)$, where $r(T)$ denotes
+        the normalized ACF value at lag $T$. This condition ensures
+        that the alternative peak has at least 50\% of the height
+        of the original peak. Additionally, require
+        $D_j\leq\log(1.25)$. Among the peaks satisfying all
+        eligibility conditions, select the one minimizing $D_j$.
+        In case of a tie, select the peak with the larger ACF value.
+    \item If no candidate satisfies the conditions, retain the original estimate and flag unresolved
+        disagreement.
+\end{enumerate}
+The thresholds are exploratory, not obtained by grid optimization. The guide uses the fixed event
+detector, not the ACF-dependent adaptive detector; otherwise the two estimates would not provide
+separate information. Both still depend on the same acoustic envelope. Figure~\ref{fig:harmonic}
+illustrates the correction in a development window.
+\begin{figure}[!htbp]
+    \centering
+    \includegraphics[width=0.87\linewidth]{assets/05_harmonic_correction.png}
+    \caption{Example of harmonic correction (Izel, baseline, 0--20 s). Original ACF: 38.71 \bpm;
+        event-guided ACF: 20.41 \bpm; video: 18.49 \bpm.}
+    \label{fig:harmonic}
+\end{figure}
+On the two exploratory trials, the rule corrected four estimates across 20 and 30 s configurations.
+The 20 s MAE decreased from 2.312 to 0.707 \bpm\ and the 30 s MAE from 2.582 to 0.358 \bpm. All four
+changed estimates moved closer to the reference.
+
+\subsection{Retrospective re-evaluation and final configuration}
+The refined method was evaluated again on the ten previously held-out trials. As these recordings
+had already been inspected, this is a retrospective re-evaluation. Table~\ref{tab:retro} compares
+the original and modified estimators with the earlier interval-based reference. With 20 s filtered
+windows, the guided method reduced MAE by 69.7\% relative to original ACF. All 17 modified estimates
+improved, while Fonti's estimates remained unchanged. The fixed event method retained lower RMSE and
+higher availability. The guided method with bandpass filtering and 20 s windows was selected on the
+basis of its lower MAE and lower absolute bias.
+\begin{table}[!htbp]
+    \centering
+    \small
+    \caption{Retrospective evaluation on 20 recordings using a 100--1600 Hz bandpass and 20 s
+        non-overlapping windows. Availability refers to audio estimates. Errors in \bpm.}
+    \label{tab:retro}
+    \begin{tabular}{lrrrrr}
+        \toprule
+        Method                & Pairs & Availability (\%) & MAE   & RMSE  & Bias \\
+        \midrule
+        Original ACF          & 118   & 99.17             & 3.803 & 8.338 & 1.886 \\
+        Fixed event intervals & 119   & 100               & 1.400 & 2.323 & $-0.767$ \\
+        Guided ACF            & 118   & 99.17             & 1.151 & 3.033 & $-0.228$ \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+On the 118 common pairs, the respective MAEs were 3.803, 1.372 and 1.151 \bpm. For the filtered 30 s
+configuration, guided ACF had MAE 1.233 \bpm, compared with 1.256 for event intervals. This
+supported keeping the 20 s primary window for time-varying RR.
+
+\begin{table}[!htbp]
+    \centering
+    \small
+    \caption{Selected engineering configuration.}
+    \label{tab:params}
+    \begin{tabular}{ll}
+        \toprule
+        Stage                & Configuration \\
+        \midrule
+        Acquisition          & Mono, 48 kHz, no per-recording normalization \\
+        Linear filtering     & Butterworth, 100--1600 Hz, order 3, forward--backward \\
+        Local energy         & 10 ms frames; centered 0.35 s Hann smoothing; RMS \\
+        Envelope sample rate & 100 Hz \\
+        Event detection      & 1.5 s candidate spacing; 8 s local range; factor 0.45 \\
+        Peak suppression     & Fixed minimum separation 2 s \\
+        ACF                  & Mean removal; energy normalization; lags 0.5--8 s \\
+        Guidance             & Agreement factor 1.25; harmonics 2, 3; tolerance 15\% \\
+                             & Minimum relative ACF height 0.50 \\
+        Rate windows         & 20 s; 5 s hop for curves; 20 s hop for metrics \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+The final selected estimator follows the sequence: acquisition, filtering, local energy envelope,
+parallel ACF and event detection, guided peak selection, and window-level RR. The accompanying
+implementation uses NumPy, SciPy and pandas, with FFmpeg/ffprobe for native-rate audio decoding
+\cite{software}.
+
+\section{Final dataset evaluation}
+\subsection{Reference definition and error metrics}
+
+The final evaluation was conducted on all 24 recordings using
+20 s analysis windows. Unlike the earlier validation, which
+was based on median respiratory intervals, the final evaluation
+uses a time-weighted reference respiratory rate derived from
+the video annotations. Let $T_i=t_{i+1}-t_i$ denote the duration
+of the $i$-th respiratory cycle, and let $\ell_i$ denote the
+duration of overlap between the respiratory interval
+$[t_i,t_{i+1})$ and the evaluation window $[s,e)$.
+The reference respiratory rate and reference coverage are
+defined as
+\begin{equation}
+    R_{\mathrm{ref}}=
+    \frac{\sum_i \ell_i(60/T_i)}{\sum_i \ell_i},
+    \qquad
+    C=\frac{\sum_i \ell_i}{e-s}.
+\end{equation}
+
+To reduce the influence of potential annotation errors,
+respiratory intervals shorter than 0.6 or longer than 1.7
+times the centered seven-interval running median were
+classified as suspicious and excluded from the reference
+calculation. Only valid respiratory intervals contribute
+to the sums above. A minimum reference coverage of
+$C\geq0.8$ was required for a window to be included in the
+evaluation.
+
+Three suspicious respiratory intervals were identified across
+the dataset. Of the 144 non-overlapping evaluation windows,
+142 satisfied the reference coverage criterion. The reference
+respiratory rates in these windows ranged from 14.7 to
+29.6 \bpm.
+
+Quantitative performance metrics were computed using
+non-overlapping 20 s windows to avoid repeated representation
+of the same signal segments. For temporal analysis of
+post-exercise recovery, overlapping windows with a 5 s
+hop size were used to obtain more densely sampled respiratory
+rate time courses. The complete dataset yielded 553 sliding
+windows.
+
+For valid paired estimates, let
+$e_i=\widehat{R}_i-R_{\mathrm{ref},i}$ denote the estimation
+error in the $i$-th evaluation window, and let $K$ denote
+the number of valid estimate-reference pairs. The following
+error metrics were computed:
+\begin{equation}
+    \mathrm{MAE}=\frac{1}{K}\sum_{i=1}^{K}|e_i|,
+    \quad
+    \mathrm{RMSE}=\sqrt{\frac{1}{K}\sum_{i=1}^{K}e_i^2},
+    \quad
+    \mathrm{Bias}=\frac{1}{K}\sum_{i=1}^{K}e_i.
+\end{equation}
+
+The mean absolute error (MAE) quantifies the average
+absolute estimation error, while the root mean square
+error (RMSE) assigns greater weight to large errors.
+Bias indicates systematic overestimation or underestimation
+of the respiratory rate. Estimation availability and the
+proportion of estimates within fixed absolute error
+tolerances were also reported.
+
+An octave error was operationally defined as an
+estimate-to-reference ratio satisfying
+\begin{equation}
+    \frac{\widehat{R}_i}{R_{\mathrm{ref},i}}\geq1.6
+    \quad \text{or} \quad
+    \frac{\widehat{R}_i}{R_{\mathrm{ref},i}}\leq0.625.
+\end{equation}
+This definition captures severe harmonic-related estimation
+errors, including deviations from exact harmonic ratios.
+
+\subsection{Accuracy and agreement}
+\begin{table}[!htbp]
+    \centering
+    \small
+    \caption{Final dataset comparison on 142 valid reference windows, all with estimates. Errors in
+        \bpm; within 2 denotes $|e_i|\leq2$ \bpm.}
+    \label{tab:final}
+    \begin{tabular}{lrrrrrr}
+        \toprule
+        Method          & MAE   & RMSE  & Bias     & Within 2 (\%) & CCC   & Octave errors \\
+        \midrule
+        Original ACF    & 3.332 & 7.980 & 1.944    & 83.80         & 0.274 & 21 \\
+        Event intervals & 1.038 & 2.018 & $-0.522$ & 87.32         & 0.824 & 0 \\
+        Event count     & 2.268 & 3.284 & $-1.425$ & 60.56         & 0.535 & 2 \\
+        Guided ACF      & 0.811 & 2.594 & $-0.092$ & 95.07         & 0.777 & 3 \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+Guided ACF achieved the lowest MAE (0.811 \bpm), corresponding to a 75.7\% reduction relative to
+original ACF. The MAPE was 3.53\%, and 90.14\% of estimates were within 1 \bpm. However, event
+intervals achieved lower RMSE and higher Lin concordance correlation coefficient (CCC), and had no
+octave errors under the stated definition. Thus, guided ACF improved typical accuracy but did not
+dominate every metric. The availability of all methods was 100\% \emph{conditional on a valid
+reference window}; it is not 100\% across the full export (one non-overlapping window had no ACF
+peak).
+
+\begin{table}[!htbp]
+    \centering
+    \small
+    \caption{Final guided ACF performance by participant. Errors in \bpm.}
+    \begin{tabular}{lrrrrr}
+        \toprule
+        Participant & Pairs & MAE   & RMSE  & Bias     & Within 2 (\%) \\
+        \midrule
+        Fonti       & 72    & 0.247 & 0.318 & 0.059    & 100 \\
+        Izel        & 70    & 1.390 & 3.681 & $-0.247$ & 90 \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+Bland--Altman analysis \cite{blandaltman} with a recording-level repeated-measurement variance
+estimate gave a bias of $-0.09$ \bpm\ and approximate 95\% limits of agreement of $[-5.21,5.02]$
+\bpm. These limits characterize agreement in this dataset, not uncertainty for a new participant.
+They remain substantially wider than the MAE because of a small number of large errors. The
+regression of differences against the mean of the two measurements had a positive slope of 0.198,
+but clustering and outliers limit interpretation of proportional bias.
+\begin{figure}[!htbp]
+    \centering
+    \includegraphics[width=0.93\linewidth]{assets/06_final_agreement.png}
+    \caption{Bland--Altman plot (left) and comparison with the identity line (right) for the final
+        estimator. The limits of agreement use recording-level grouping; the red area marks
+        reference rates above the approximate event-detector ceiling.}
+\end{figure}
+
+\subsection{Decision-specific performance and residual errors}
+Of the 142 evaluated windows, 118 were classified as agreement, 19 as harmonic correction and five
+as unresolved disagreement. In the 19 modified windows, MAE decreased from 20.34 to 1.50 \bpm, and
+all 19 changes reduced the absolute error relative to original ACF. This demonstrates that the
+decision rule addresses an important observed failure mode, but does not guarantee that the
+corrected rate is accurate.
+\begin{table}[!htbp]
+    \centering
+    \small
+    \caption{Error by guided ACF decision on the final dataset (\bpm).}
+    \begin{tabular}{lrrr}
+        \toprule
+        Decision                & Windows & MAE   & Maximum absolute error \\
+        \midrule
+        Agreement               & 118     & 0.361 & 5.532 \\
+        Harmonic correction     & 19      & 1.495 & 9.422 \\
+        Unresolved disagreement & 5       & 8.806 & 21.959 \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+For example, one unresolved baseline window gave 46.15 \bpm\ against a reference of 24.20 \bpm;
+another window underestimated 29.56 as 14.93 \bpm. A correction in a third window improved the
+original estimate of 45.80 \bpm\ to 14.39 \bpm, but the reference was 23.81 \bpm. An incorrect event
+guide can therefore lead to an imperfect correction. The original ACF peak strength was negatively
+associated with absolute error (Spearman $\rho=-0.42$); low-strength windows had MAE 1.899
+\bpm\ versus 0.204 in the high-strength group. Strength and decision type are potential quality
+indicators, but no rejection threshold was validated and no extra rejection was applied to the
+primary accuracy results.
+\begin{figure}[!htbp]
+    \centering
+    \includegraphics[width=0.93\linewidth]{assets/07_final_errors.png}
+    \caption{Absolute error versus original ACF strength (left) and signed error versus reference
+        rate (right). Residual errors occur despite the improvement in typical accuracy. Source:
+        final analysis, Section 5.3.}
+\end{figure}
+
+\section{Discussion and limitations}
+The initial pilot experiments showed that a high-quality acoustic recording does not remove the need
+for a suitable representation of the respiratory cycle. Linear filtering and local energy extraction
+revealed the acoustic activity, but the relationship between acoustic peaks and complete breaths
+remained variable. Calibrated counting reduced the pilot error at the cost of a reference-dependent
+conversion factor. Timestamp-based ACF was accurate on the main development trial but produced
+severe errors on a second participant. The event-guided rule addressed this problem without using
+reference values during inference. Its advantage is the combination of two complementary properties:
+periodicity of the envelope and timing of dominant acoustic events.
+
+Several limitations remain. First, the dataset contains only two participants, with repeated
+measurements within individuals. Non-overlapping windows reduce overlap-induced dependence but do
+not make the measurements independent; results and statistical tests should be interpreted
+descriptively. The independent evaluation applies only to the original frozen estimator. The
+subsequent rule and final configuration were selected after inspecting the validation recordings,
+and the final all-recording evaluation includes development trials. A new dataset with unseen
+participants is needed for independent validation of the guided method.
+
+Second, audio--video synchronization was not measured and the video reference is subject to manual
+annotation error. The transition from integer counts to timestamps, and later from median intervals
+to overlap-weighted intervals, changed the evaluation definition. Consequently, the decrease from
+1.151 to 0.811 \bpm\ across the two retrospective analyses cannot be attributed solely to an
+algorithmic improvement. A known cough in one earlier evaluation recording caused missing or
+unreliable estimates. Strong artifacts can affect both the envelope and the ACF; high ACF strength
+does not prove a correct period.
+
+Third, fixed 2 s event separation can suppress true cycles near or above 30 \bpm. This may bias the
+event guide toward longer periods. The guided rule also cannot correct failures if the appropriate
+candidate peak is absent or fails the eligibility conditions. The reference range in the final
+evaluation was 14.7--29.6 \bpm, so performance outside this range is not established. The approach
+is offline: forward--backward filtering, centered smoothing and centered local thresholds use future
+samples. Real-time operation would require causal processing and delay compensation. Finally, the
+window length smooths rapid changes in respiratory rate. The limits of agreement must be considered
+when interpreting small physiological changes.
+
+\section{Conclusion}
+The developed pipeline estimates respiratory rate from digital spirometer audio using Butterworth
+filtering, a local RMS envelope, autocorrelation and a prominence-based event detector. The key
+challenge was harmonic ambiguity arising from multiple acoustic events within a respiratory cycle.
+The event-guided ACF rule reduced the final dataset MAE from 3.332 to 0.811 \bpm\ and reduced the
+number of octave errors from 21 to 3, while retaining some large errors and participant-dependent
+performance. Event intervals remained a useful alternative with lower RMSE. These results support
+the use of the selected pipeline for exploratory analysis of respiratory recordings, subject to the
+stated limits of synchronization, temporal resolution and generalizability. They do not establish
+population-level accuracy or independent validation of the refined estimator.
+
+\begin{thebibliography}{9}
+    \bibitem{blandaltman} J. M. Bland and D. G. Altman, ``Agreement between methods of measurement
+        with multiple observations per individual,'' \emph{Journal of Biopharmaceutical Statistics},
+        vol. 17, no. 4, pp. 571--582, 2007.
+    \bibitem{software} NumPy (\url{https://numpy.org/}), SciPy (\url{https://scipy.org/}), pandas
+        (\url{https://pandas.pydata.org/}), Matplotlib (\url{https://matplotlib.org/}) and FFmpeg
+        (\url{https://ffmpeg.org/}), software used in the project.
+\end{thebibliography}
+
+\end{document}
